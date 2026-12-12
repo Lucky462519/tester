@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101216">
+  <title>Luk Call</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#101216;color:#f4f5f7;font-family:Arial,Helvetica,sans-serif;min-height:100vh}
+    .app{max-width:520px;margin:auto;padding:22px 16px 30px}
+    header{text-align:center;padding:14px 0 22px}
+    .brand{font-size:23px;font-weight:700;letter-spacing:.3px}
+    .sub{font-size:13px;color:#9da3ad;margin-top:7px}
+    .panel{background:#191d24;border:1px solid #292f39;border-radius:18px;padding:16px;margin-bottom:14px}
+    .label{display:block;font-size:12px;color:#aeb5c0;margin-bottom:8px}
+    .idrow{display:flex;gap:8px}
+    input{width:100%;min-width:0;background:#10141a;border:1px solid #343c49;border-radius:11px;padding:13px;color:#fff;font-size:15px;outline:none}
+    input:focus{border-color:#7d91b8}
+    button{border:0;border-radius:12px;padding:13px 14px;font-weight:700;font-size:14px;cursor:pointer}
+    button:disabled{opacity:.4;cursor:not-allowed}
+    .copy{background:#303744;color:#fff;white-space:nowrap}
+    .primary{background:#e9edf5;color:#151922;width:100%;margin-top:10px}
+    .secondary{background:#303744;color:#fff;width:100%;margin-top:9px}
+    .status{font-size:13px;color:#b7c0ce;line-height:1.5;min-height:20px}
+    .videos{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+    .videoBox{position:relative;background:#090b0f;border-radius:14px;overflow:hidden;aspect-ratio:3/4}
+    video{width:100%;height:100%;object-fit:cover}
+    .videoBox.remote{grid-column:1/-1;aspect-ratio:16/10}
+    .videoBox.local{position:absolute;right:25px;top:25px;width:105px;height:140px;aspect-ratio:auto;border:1px solid #596171;z-index:2}
+    .videoWrap{position:relative}
+    .videoTag{position:absolute;left:9px;bottom:9px;background:#0009;padding:5px 8px;border-radius:7px;font-size:11px}
+    .callControls{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:13px}
+    .control{background:#303744;color:#fff;min-height:52px}
+    .hang{background:#d94343;color:white}
+    .hidden{display:none!important}
+    .hint{font-size:12px;color:#8993a2;line-height:1.55;margin:10px 2px 0}
+    @media(max-width:370px){.app{padding:14px 11px}.callControls{gap:6px}.control{font-size:12px;padding:11px 5px}}
+  </style>
+</head>
+<body>
+<main class="app">
+  <header>
+    <div class="brand">Luk Call</div>
+    <div class="sub">Tes panggilan suara dan video antar-HP • Acode Preview</div>
+  </header>
+
+  <section class="panel">
+    <label class="label">ID HP kamu</label>
+    <div class="idrow">
+      <input id="myId" readonly placeholder="Menghubungkan ke server...">
+      <button class="copy" id="copyBtn" disabled>Salin</button>
+    </div>
+    <p class="hint">Bagikan ID ini ke HP kedua. Di kedua HP, buka file ini lewat Acode Preview (alamat localhost), bukan dari Download/content://.</p>
+  </section>
+
+  <section class="panel">
+    <label class="label" for="remoteId">ID HP tujuan</label>
+    <input id="remoteId" autocomplete="off" placeholder="Masukkan ID teman">
+    <button class="primary" id="videoCallBtn" disabled>Video call</button>
+    <button class="secondary" id="voiceCallBtn" disabled>Telepon suara</button>
+  </section>
+
+  <section class="panel hidden" id="incomingPanel">
+    <div style="font-weight:700;margin-bottom:6px">Panggilan masuk</div>
+    <div class="status" id="incomingText">Ada panggilan masuk.</div>
+    <button class="primary" id="acceptBtn">Terima</button>
+    <button class="secondary" id="rejectBtn">Tolak</button>
+  </section>
+
+  <section class="panel">
+    <div class="status" id="status">Menyiapkan koneksi...</div>
+  </section>
+
+  <section class="panel hidden" id="callPanel">
+    <div class="videoWrap">
+      <div class="videoBox remote"><video id="remoteVideo" autoplay playsinline></video><span class="videoTag">Teman</span></div>
+      <div class="videoBox local"><video id="localVideo" autoplay muted playsinline></video><span class="videoTag">Kamu</span></div>
+    </div>
+    <div class="callControls">
+      <button class="control" id="muteBtn">Mute</button>
+      <button class="control" id="cameraBtn">Matikan kamera</button>
+      <button class="control hang" id="hangBtn">Tutup</button>
+    </div>
+  </section>
+
+  <p class="hint">PENTING: jangan buka dari aplikasi File/Download. Buka file ini di Acode lalu jalankan Preview/server lokal di masing-masing HP. Catatan: ini prototipe P2P memakai layanan signaling PeerJS publik dan STUN. Koneksi tidak dijamin berhasil di semua jaringan; jaringan tertentu memerlukan TURN server. Jangan gunakan untuk percakapan sensitif.</p>
+</main>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const myId = $('myId'), remoteId = $('remoteId'), status = $('status');
+  const videoCallBtn = $('videoCallBtn'), voiceCallBtn = $('voiceCallBtn');
+  const callPanel = $('callPanel'), incomingPanel = $('incomingPanel');
+  const localVideo = $('localVideo'), remoteVideo = $('remoteVideo');
+  let peer, currentCall = null, localStream = null, pendingCall = null;
+  let callMode = 'video', muted = false, cameraOff = false;
+
+  function setStatus(message){ status.textContent = message; }
+  function setReady(ready){
+    videoCallBtn.disabled = !ready;
+    voiceCallBtn.disabled = !ready;
+    $('copyBtn').disabled = !ready;
+  }
+  async function copyId(){
+    try { await navigator.clipboard.writeText(myId.value); setStatus('ID berhasil disalin.'); }
+    catch { myId.select(); document.execCommand('copy'); setStatus('ID disalin.'); }
+  }
+  $('copyBtn').addEventListener('click', copyId);
+
+  async function getMedia(mode){
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Akses kamera/mikrofon ditolak. Buka lewat Acode Preview (localhost), lalu izinkan Kamera dan Mikrofon.');
+    }
+    return navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: mode === 'video' ? { facingMode: 'user', width:{ideal:640}, height:{ideal:480} } : false
+    });
+  }
+  function showCall(stream){
+    localStream = stream;
+    localVideo.srcObject = stream;
+    callPanel.classList.remove('hidden');
+    $('muteBtn').textContent = 'Mute';
+    $('cameraBtn').textContent = callMode === 'video' ? 'Matikan kamera' : 'Kamera mati';
+    $('cameraBtn').disabled = callMode !== 'video';
+    muted = false; cameraOff = false;
+  }
+  function attachCall(call){
+    currentCall = call;
+    call.on('stream', stream => {
+      remoteVideo.srcObject = stream;
+      remoteVideo.play().catch(()=>{});
+      setStatus('Terhubung. Panggilan sedang berlangsung.');
+    });
+    call.on('close', () => endCall(false));
+    call.on('error', err => { setStatus('Panggilan gagal: ' + (err.message || 'koneksi terputus')); endCall(false); });
+  }
+  async function startCall(mode){
+    const target = remoteId.value.trim();
+    if (!target) { setStatus('Masukkan ID HP tujuan terlebih dahulu.'); return; }
+    if (target === peer.id) { setStatus('ID tujuan tidak boleh sama dengan ID kamu.'); return; }
+    try {
+      callMode = mode;
+      setStatus('Meminta izin mikrofon' + (mode === 'video' ? ' dan kamera...' : '...'));
+      const stream = await getMedia(mode);
+      showCall(stream);
+      const call = peer.call(target, stream, {metadata:{mode}});
+      if (!call) throw new Error('Tidak bisa memulai panggilan.');
+      attachCall(call);
+      setStatus('Memanggil ' + target + '...');
+    } catch (err) {
+      setStatus(err.message || 'Tidak dapat mengakses perangkat.');
+      stopLocal();
+    }
+  }
+  async function acceptCall(){
+    if (!pendingCall) return;
+    const call = pendingCall;
+    pendingCall = null;
+    incomingPanel.classList.add('hidden');
+    callMode = call.metadata && call.metadata.mode === 'voice' ? 'voice' : 'video';
+    try {
+      setStatus('Meminta izin mikrofon' + (callMode === 'video' ? ' dan kamera...' : '...'));
+      const stream = await getMedia(callMode);
+      showCall(stream);
+      call.answer(stream);
+      attachCall(call);
+      setStatus('Menghubungkan panggilan...');
+    } catch(err) {
+      setStatus(err.message || 'Tidak dapat menerima panggilan.');
+      call.close();
+      stopLocal();
+    }
+  }
+  function rejectCall(){
+    if (pendingCall) pendingCall.close();
+    pendingCall = null;
+    incomingPanel.classList.add('hidden');
+    setStatus('Panggilan ditolak.');
+  }
+  function stopLocal(){
+    if (localStream) localStream.getTracks().forEach(track => track.stop());
+    localStream = null;
+    localVideo.srcObject = null;
+  }
+  function endCall(closePeer=true){
+    if (closePeer && currentCall) currentCall.close();
+    currentCall = null;
+    stopLocal();
+    remoteVideo.srcObject = null;
+    callPanel.classList.add('hidden');
+    muted = false; cameraOff = false;
+    setStatus('Panggilan selesai.');
+  }
+
+  videoCallBtn.addEventListener('click', () => startCall('video'));
+  voiceCallBtn.addEventListener('click', () => startCall('voice'));
+  $('acceptBtn').addEventListener('click', acceptCall);
+  $('rejectBtn').addEventListener('click', rejectCall);
+  $('hangBtn').addEventListener('click', () => endCall(true));
+  $('muteBtn').addEventListener('click', () => {
+    if (!localStream) return;
+    muted = !muted;
+    localStream.getAudioTracks().forEach(track => track.enabled = !muted);
+    $('muteBtn').textContent = muted ? 'Unmute' : 'Mute';
+  });
+  $('cameraBtn').addEventListener('click', () => {
+    if (!localStream || callMode !== 'video') return;
+    cameraOff = !cameraOff;
+    localStream.getVideoTracks().forEach(track => track.enabled = !cameraOff);
+    $('cameraBtn').textContent = cameraOff ? 'Hidupkan kamera' : 'Matikan kamera';
+  });
+
+  if (!window.Peer) {
+    setStatus('Library panggilan gagal dimuat. Periksa koneksi internet lalu muat ulang.');
+    return;
+  }
+  peer = new Peer(undefined, {debug:1});
+  peer.on('open', id => {
+    myId.value = id;
+    setReady(true);
+    setStatus('Online. Bagikan ID kamu ke HP kedua.');
+  });
+  peer.on('call', call => {
+    if (currentCall || pendingCall) { call.close(); return; }
+    pendingCall = call;
+    const mode = call.metadata && call.metadata.mode === 'voice' ? 'telepon suara' : 'video call';
+    $('incomingText').textContent = 'Panggilan ' + mode + ' dari ID: ' + call.peer;
+    incomingPanel.classList.remove('hidden');
+    setStatus('Ada panggilan masuk.');
+  });
+  peer.on('error', err => {
+    setStatus('Koneksi bermasalah: ' + (err.type || err.message || 'coba muat ulang halaman'));
+    setReady(false);
+  });
+  peer.on('disconnected', () => {
+    setStatus('Terputus dari server. Mencoba menyambung ulang...');
+    peer.reconnect();
+  });
+})();
+</script>
+</body>
+</html>
